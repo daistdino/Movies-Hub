@@ -330,6 +330,63 @@
     .modal-action:active {
         transform: scale(0.97);
     }
+
+    .media-badge {
+        @apply absolute bottom-2.5 left-2.5 inline-flex items-center rounded-full bg-primary/85 border border-light-100/25 px-2.5 py-0.5 text-[11px] font-medium text-light-100 backdrop-blur-sm;
+    }
+
+    .modal-poster-btn {
+        @apply relative w-full sm:w-[240px] shrink-0 bg-black/45 flex items-center justify-center max-h-[40dvh] sm:max-h-none sm:aspect-[2/3] overflow-hidden cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-light-100;
+        transition: transform 140ms var(--ease-out);
+    }
+
+    .modal-poster-btn:active {
+        transform: scale(0.985);
+    }
+
+    .modal-poster-btn img {
+        @apply w-full h-full max-h-[40dvh] sm:max-h-none;
+        transition: transform 220ms var(--ease-out);
+    }
+
+    .modal-poster-hint {
+        @apply absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex items-center rounded-full bg-black/75 border border-white/20 px-3 py-1 text-xs font-medium text-white backdrop-blur-sm whitespace-nowrap;
+        transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    /* Interruptible Full-Photo Lightbox */
+    .lightbox-backdrop {
+        @apply fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-8 bg-black/90 backdrop-blur-[4px];
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 150ms var(--ease-out);
+    }
+
+    .lightbox-backdrop[data-open="true"] {
+        opacity: 1;
+        pointer-events: auto;
+        transition: opacity 200ms var(--ease-out);
+    }
+
+    .lightbox-panel {
+        @apply relative flex items-center justify-center max-w-full max-h-full;
+        opacity: 0;
+        transform: scale(0.96);
+        transform-origin: center;
+        pointer-events: none;
+        transition: transform 150ms var(--ease-out), opacity 150ms var(--ease-out);
+    }
+
+    .lightbox-panel[data-open="true"] {
+        opacity: 1;
+        transform: scale(1);
+        pointer-events: auto;
+        transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out);
+    }
+
+    .lightbox-image {
+        @apply max-w-[92vw] max-h-[85dvh] w-auto h-auto rounded-xl shadow-2xl object-contain bg-dark-100;
+    }
 }
 
 @media (min-width: 640px) {
@@ -374,6 +431,14 @@
 
     .modal-close:hover {
         @apply bg-white/20;
+    }
+
+    .modal-poster-btn:hover img {
+        transform: scale(1.02);
+    }
+
+    .modal-poster-btn:hover .modal-poster-hint {
+        @apply bg-black/90 border-light-100/40;
     }
 }
 
@@ -427,12 +492,16 @@
     }
 
     .modal-backdrop,
-    .modal-backdrop[data-open="true"] {
+    .modal-backdrop[data-open="true"],
+    .lightbox-backdrop,
+    .lightbox-backdrop[data-open="true"] {
         transition: opacity 150ms ease;
     }
 
     .modal-panel,
-    .modal-panel[data-open="true"] {
+    .modal-panel[data-open="true"],
+    .lightbox-panel,
+    .lightbox-panel[data-open="true"] {
         transform: none;
         transition: opacity 150ms ease;
     }
@@ -446,7 +515,9 @@
     .chip,
     .search-clear,
     .modal-close,
-    .modal-action {
+    .modal-action,
+    .modal-poster-btn,
+    .modal-poster-btn img {
         transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease;
         transform: none;
     }

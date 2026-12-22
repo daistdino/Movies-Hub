@@ -51,8 +51,8 @@ const Search = ({ searchTerm, setSearchTerm, isModalOpen }) => {
                     enterKeyHint="search"
                     autoComplete="off"
                     spellCheck={false}
-                    aria-label="Search movies"
-                    placeholder="Search through thousands of movies"
+                    aria-label="Search movies, series, or actors"
+                    placeholder="Search any movie, series, or actor (e.g. Home Alone, Macaulay Culkin)..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     onKeyDown={handleInputKeyDown}

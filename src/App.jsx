@@ -9,6 +9,7 @@ import {
     updateSearchCount
 } from "./appwrite";
 import { FALLBACK_MOVIES, FALLBACK_TRENDING } from "./data/fallbackMovies";
+import { handleImageError, toProxiedImageUrl } from "./utils/media";
 
 const API_BASE_URL = "https://api.themoviedb.org/3";
 const API_KEY = import.meta.env.VITE_TMDB_API_KEY;
@@ -31,12 +32,42 @@ const readStoredWatchlist = () => {
     }
 };
 
-const filterFallbackMovies = (query) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return FALLBACK_MOVIES;
-    return FALLBACK_MOVIES.filter((movie) =>
-        movie.title.toLowerCase().includes(q)
-    );
+const normalizeTmdbItem = (item) => {
+    const mediaType = item.media_type || (item.name && !item.title ? "tv" : "movie");
+    if (mediaType === "person") {
+        const knownFor = Array.isArray(item.known_for)
+            ? item.known_for
+                  .map((k) => k.title || k.name)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .join(", ")
+            : "";
+        return {
+            id: `person-${item.id}`,
+            title: item.name || "Unknown",
+            media_type: "person",
+            poster_path: item.profile_path || "",
+            poster_url: "",
+            full_poster_url: "",
+            release_date: "",
+            original_language: "",
+            vote_average: null,
+            subtitle: knownFor
+                ? `${item.known_for_department || "Person"}, ${knownFor}`
+                : item.known_for_department || "Person",
+            overview: ""
+        };
+    }
+
+    return {
+        ...item,
+        title: item.title || item.name || "Untitled",
+        media_type: mediaType,
+        release_date: item.release_date || item.first_air_date || "",
+        poster_path: item.poster_path || "",
+        poster_url: "",
+        full_poster_url: ""
+    };
 };
 
 const App = () => {
@@ -92,76 +123,133 @@ const App = () => {
         setIsModalOpen(false);
     }, []);
 
-    const fetchMovies = useCallback(async (query = "", signal) => {
-        setIsLoading(true);
-        setErrorMessage("");
-
-        const finishLoad = (results) => {
-            setMovieList(results);
-            if (!hasLoadedOnceRef.current) {
-                hasLoadedOnceRef.current = true;
-                setAnimateInitialGrid(true);
-            } else {
-                setAnimateInitialGrid(false);
-            }
-        };
-
-        if (!API_KEY) {
-            finishLoad(filterFallbackMovies(query));
-            setIsLoading(false);
-            return;
-        }
-
-        try {
-            const endpoint = query.trim()
-                ? `${API_BASE_URL}/search/movie?query=${encodeURIComponent(
-                      query.trim()
-                  )}`
-                : `${API_BASE_URL}/discover/movie?sort_by=popularity.desc`;
-
-            const response = await fetch(endpoint, {
-                method: "GET",
-                headers: {
-                    accept: "application/json",
-                    authorization: `Bearer ${API_KEY}`
-                },
-                signal
-            });
-
-            if (response.status === 401) {
-                finishLoad(filterFallbackMovies(query));
-                return;
-            }
-
-            if (!response.ok) {
-                throw new Error("Failed to fetch movies");
-            }
-
-            const data = await response.json();
-
-            if (data.status_code || !Array.isArray(data.results)) {
-                setErrorMessage(
-                    data.status_message || "Failed to fetch movies."
-                );
-                finishLoad([]);
-                return;
-            }
-
-            finishLoad(data.results);
-
-            if (query.trim() && data.results.length > 0) {
-                await updateSearchCount(query, data.results[0]);
-            }
-        } catch (error) {
-            if (error.name === "AbortError") return;
-            console.error(`Error fetching movies: ${error}`);
-            setErrorMessage("Error fetching movies. Please try again later.");
-        } finally {
-            if (!signal?.aborted) {
-                setIsLoading(false);
-            }
-        }
+    const handleSearchQuery = useCallback((nextQuery) => {
+        setActiveFilter("all");
+        setSearchTerm(nextQuery);
     }, []);
+
+    const fetchLiveFallbackSearch = useCallback(async (query, signal) => {
+        const res = await fetch(
+            `/api/search?q=${encodeURIComponent(query)}`,
+            { signal }
+        );
+        if (!res.ok) {
+            throw new Error("Live search failed");
+        }
+        const data = await res.json();
+        return Array.isArray(data?.results) ? data.results : [];
+    }, []);
+
+    const fetchMovies = useCallback(
+        async (query = "", signal) => {
+            const trimmed = query.trim();
+            setIsLoading(true);
+            setErrorMessage("");
+
+            const finishLoad = (results) => {
+                setMovieList(results);
+                if (!hasLoadedOnceRef.current) {
+                    hasLoadedOnceRef.current = true;
+                    setAnimateInitialGrid(true);
+                } else {
+                    setAnimateInitialGrid(false);
+                }
+            };
+
+            if (!API_KEY) {
+                if (!trimmed) {
+                    finishLoad(FALLBACK_MOVIES);
+                    setIsLoading(false);
+                    return;
+                }
+
+                try {
+                    const liveResults = await fetchLiveFallbackSearch(
+                        trimmed,
+                        signal
+                    );
+                    if (!signal?.aborted) {
+                        finishLoad(liveResults);
+                    }
+                } catch (error) {
+                    if (error.name === "AbortError") return;
+                    const q = trimmed.toLowerCase();
+                    finishLoad(
+                        FALLBACK_MOVIES.filter((movie) =>
+                            movie.title.toLowerCase().includes(q)
+                        )
+                    );
+                } finally {
+                    if (!signal?.aborted) {
+                        setIsLoading(false);
+                    }
+                }
+                return;
+            }
+
+            try {
+                const endpoint = trimmed
+                    ? `${API_BASE_URL}/search/multi?query=${encodeURIComponent(
+                          trimmed
+                      )}`
+                    : `${API_BASE_URL}/discover/movie?sort_by=popularity.desc`;
+
+                const response = await fetch(endpoint, {
+                    method: "GET",
+                    headers: {
+                        accept: "application/json",
+                        authorization: `Bearer ${API_KEY}`
+                    },
+                    signal
+                });
+
+                if (response.status === 401) {
+                    if (!trimmed) {
+                        finishLoad(FALLBACK_MOVIES);
+                    } else {
+                        const liveResults = await fetchLiveFallbackSearch(
+                            trimmed,
+                            signal
+                        );
+                        finishLoad(liveResults);
+                    }
+                    return;
+                }
+
+                if (!response.ok) {
+                    throw new Error("Failed to fetch movies");
+                }
+
+                const data = await response.json();
+
+                if (data.status_code || !Array.isArray(data.results)) {
+                    setErrorMessage(
+                        data.status_message || "Failed to fetch movies."
+                    );
+                    finishLoad([]);
+                    return;
+                }
+
+                const normalized = data.results.map(normalizeTmdbItem);
+                finishLoad(normalized);
+
+                if (trimmed && normalized.length > 0) {
+                    await updateSearchCount(trimmed, normalized[0]);
+                }
+            } catch (error) {
+                if (error.name === "AbortError") return;
+                console.error(`Error fetching movies: ${error}`);
+                setErrorMessage(
+                    "Error fetching movies. Please try again later."
+                );
+            } finally {
+                if (!signal?.aborted) {
+                    setIsLoading(false);
+                }
+            }
+        },
+        [fetchLiveFallbackSearch]
+    );
 
     useEffect(() => {
         let cancelled = false;
@@ -210,7 +298,7 @@ const App = () => {
             (m) => Number(m.vote_average) >= 8
         ).length;
         const recentCount = movieList.filter((m) => {
-            const year = Number(m.release_date?.split("-")[0]);
+            const year = Number(String(m.release_date || "").split("-")[0]);
             return year >= 2020;
         }).length;
 
@@ -235,7 +323,7 @@ const App = () => {
         }
         if (activeFilter === "recent") {
             return movieList.filter((m) => {
-                const year = Number(m.release_date?.split("-")[0]);
+                const year = Number(String(m.release_date || "").split("-")[0]);
                 return year >= 2020;
             });
         }
@@ -260,8 +348,9 @@ const App = () => {
         return {
             id: item.movie_id || item.$id,
             title: item.title || item.searchTerm || "Trending Movie",
-            poster_path: item.poster_url,
-            original_language: "en",
+            poster_url: item.poster_url || "",
+            poster_path: "",
+            original_language: "",
             release_date: "",
             vote_average: null,
             overview: ""
@@ -330,49 +419,50 @@ const App = () => {
                         <section className="trending">
                             <h2>Trending</h2>
                             <ul>
-                                {trendingMovies.map((movie, index) => (
-                                    <li key={movie.$id}>
-                                        <p aria-hidden="true">{index + 1}</p>
-                                        <button
-                                            type="button"
-                                            className="trending-trigger"
-                                            aria-label={`View details for ${movie.title || movie.searchTerm || "trending movie"}`}
-                                            onClick={() =>
-                                                handleSelectMovie(
-                                                    resolveTrendingMovie(movie)
-                                                )
-                                            }
-                                        >
-                                            <img
-                                                src={
-                                                    movie.poster_url ||
-                                                    "/no-movie.png"
+                                {trendingMovies.map((movie, index) => {
+                                    const rawTrendingPoster =
+                                        movie.poster_url || "";
+                                    return (
+                                        <li key={movie.$id}>
+                                            <p aria-hidden="true">
+                                                {index + 1}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                className="trending-trigger"
+                                                aria-label={`View details for ${movie.title || movie.searchTerm || "trending movie"}`}
+                                                onClick={() =>
+                                                    handleSelectMovie(
+                                                        resolveTrendingMovie(
+                                                            movie
+                                                        )
+                                                    )
                                                 }
-                                                width={127}
-                                                height={163}
-                                                alt={
-                                                    movie.title ||
-                                                    movie.searchTerm ||
-                                                    "Trending movie"
-                                                }
-                                                onError={(event) => {
-                                                    if (
-                                                        event.currentTarget
-                                                            .dataset
-                                                            .fallbackApplied ===
-                                                        "true"
-                                                    ) {
-                                                        return;
+                                            >
+                                                <img
+                                                    src={toProxiedImageUrl(
+                                                        rawTrendingPoster,
+                                                        "card"
+                                                    )}
+                                                    width={127}
+                                                    height={163}
+                                                    alt={
+                                                        movie.title ||
+                                                        movie.searchTerm ||
+                                                        "Trending movie"
                                                     }
-                                                    event.currentTarget.dataset.fallbackApplied =
-                                                        "true";
-                                                    event.currentTarget.src =
-                                                        "/no-movie.png";
-                                                }}
-                                            />
-                                        </button>
-                                    </li>
-                                ))}
+                                                    onError={(event) =>
+                                                        handleImageError(
+                                                            event,
+                                                            rawTrendingPoster,
+                                                            "card"
+                                                        )
+                                                    }
+                                                />
+                                            </button>
+                                        </li>
+                                    );
+                                })}
                             </ul>
                         </section>
                     )
@@ -385,8 +475,8 @@ const App = () => {
                             <p className="text-sm text-light-200 tabular-nums">
                                 {visibleMovies.length}{" "}
                                 {visibleMovies.length === 1
-                                    ? "movie"
-                                    : "movies"}
+                                    ? "result"
+                                    : "results"}
                             </p>
                         )}
                     </div>
@@ -400,8 +490,8 @@ const App = () => {
                     ) : visibleMovies.length === 0 ? (
                         <p className="text-light-200/80">
                             {activeFilter === "watchlist"
-                                ? "Your watchlist is empty. Save any movie to keep track of it here."
-                                : "No movies found. Try a different search or filter."}
+                                ? "Your watchlist is empty. Save any movie or actor to keep track of it here."
+                                : "No results found. Try a different title or actor name."}
                         </p>
                     ) : (
                         <ul>
@@ -429,6 +519,7 @@ const App = () => {
                 }
                 onClose={handleCloseModal}
                 onToggleWatchlist={handleToggleWatchlist}
+                onSearchQuery={handleSearchQuery}
             />
         </main>
     );
