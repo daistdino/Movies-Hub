@@ -1,133 +1,435 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Search from "./components/Search";
-import Spinner from "./components/Spinner";
 import MovieCard from "./components/MovieCard";
-import { getTrendingMovies, updateSearchCount } from "./appwrite";
+import MovieSkeleton, { TrendingSkeleton } from "./components/MovieSkeleton";
+import MovieDetailModal from "./components/MovieDetailModal";
+import {
+    getTrendingMovies,
+    isAppwriteConfigured,
+    updateSearchCount
+} from "./appwrite";
+import { FALLBACK_MOVIES, FALLBACK_TRENDING } from "./data/fallbackMovies";
 
 const API_BASE_URL = "https://api.themoviedb.org/3";
 const API_KEY = import.meta.env.VITE_TMDB_API_KEY;
-const API_OPTIONS = {
-    method: "GET",
-    headers: {
-        accept: "application/json",
-        authorization: `Bearer ${API_KEY}`
+const WATCHLIST_STORAGE_KEY = "movies-hub-watchlist";
+
+const FILTERS = [
+    { id: "all", label: "All" },
+    { id: "top-rated", label: "Top Rated" },
+    { id: "recent", label: "Recent" },
+    { id: "watchlist", label: "Watchlist" }
+];
+
+const readStoredWatchlist = () => {
+    try {
+        const raw = window.localStorage.getItem(WATCHLIST_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
     }
+};
+
+const filterFallbackMovies = (query) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return FALLBACK_MOVIES;
+    return FALLBACK_MOVIES.filter((movie) =>
+        movie.title.toLowerCase().includes(q)
+    );
 };
 
 const App = () => {
     const [searchTerm, setSearchTerm] = useState("");
-
-    const [errorMessage, setErrorMessage] = useState(null);
+    const [activeFilter, setActiveFilter] = useState("all");
+    const [errorMessage, setErrorMessage] = useState("");
     const [movieList, setMovieList] = useState([]);
-    const [isLoading, setIsLoading] = useState(false);
+    const [isLoading, setIsLoading] = useState(true);
+    const [isTrendingLoading, setIsTrendingLoading] = useState(true);
     const [trendingMovies, setTrendingMovies] = useState([]);
+    const [watchlist, setWatchlist] = useState(readStoredWatchlist);
+    const [selectedMovie, setSelectedMovie] = useState(null);
+    const [isModalOpen, setIsModalOpen] = useState(false);
 
-    const fetchMovies = async (query) => {
+    // One-shot initial entrance wave: never replay on search or filter switches
+    const hasLoadedOnceRef = useRef(false);
+    const [animateInitialGrid, setAnimateInitialGrid] = useState(false);
+
+    useEffect(() => {
+        try {
+            window.localStorage.setItem(
+                WATCHLIST_STORAGE_KEY,
+                JSON.stringify(watchlist)
+            );
+        } catch {
+            // Ignore storage quota or privacy-mode errors
+        }
+    }, [watchlist]);
+
+    const watchlistIds = useMemo(
+        () => new Set(watchlist.map((movie) => movie.id)),
+        [watchlist]
+    );
+
+    const handleToggleWatchlist = useCallback((movie) => {
+        if (!movie?.id) return;
+        setWatchlist((prev) => {
+            const exists = prev.some((item) => item.id === movie.id);
+            if (exists) {
+                return prev.filter((item) => item.id !== movie.id);
+            }
+            return [movie, ...prev];
+        });
+    }, []);
+
+    const handleSelectMovie = useCallback((movie) => {
+        if (!movie) return;
+        setSelectedMovie(movie);
+        setIsModalOpen(true);
+    }, []);
+
+    const handleCloseModal = useCallback(() => {
+        setIsModalOpen(false);
+    }, []);
+
+    const fetchMovies = useCallback(async (query = "", signal) => {
         setIsLoading(true);
         setErrorMessage("");
+
+        const finishLoad = (results) => {
+            setMovieList(results);
+            if (!hasLoadedOnceRef.current) {
+                hasLoadedOnceRef.current = true;
+                setAnimateInitialGrid(true);
+            } else {
+                setAnimateInitialGrid(false);
+            }
+        };
+
+        if (!API_KEY) {
+            finishLoad(filterFallbackMovies(query));
+            setIsLoading(false);
+            return;
+        }
+
         try {
-            const endpoint = query
+            const endpoint = query.trim()
                 ? `${API_BASE_URL}/search/movie?query=${encodeURIComponent(
-                      query
+                      query.trim()
                   )}`
-                : `${API_BASE_URL}/discover/movie?sort_by=popularity`;
-            const response = await fetch(endpoint, API_OPTIONS);
+                : `${API_BASE_URL}/discover/movie?sort_by=popularity.desc`;
+
+            const response = await fetch(endpoint, {
+                method: "GET",
+                headers: {
+                    accept: "application/json",
+                    authorization: `Bearer ${API_KEY}`
+                },
+                signal
+            });
+
+            if (response.status === 401) {
+                finishLoad(filterFallbackMovies(query));
+                return;
+            }
+
             if (!response.ok) {
                 throw new Error("Failed to fetch movies");
             }
+
             const data = await response.json();
 
-            if (data.status_code) {
-                setErrorMessage(data.status_code || "Failed to fetch movies");
-                setMovieList([]);
+            if (data.status_code || !Array.isArray(data.results)) {
+                setErrorMessage(
+                    data.status_message || "Failed to fetch movies."
+                );
+                finishLoad([]);
                 return;
             }
-            setMovieList(data.results);
-            if (query && data.results.length > 0) {
-                await updateSearchCount(query, movieList[0] || []);
+
+            finishLoad(data.results);
+
+            if (query.trim() && data.results.length > 0) {
+                await updateSearchCount(query, data.results[0]);
             }
         } catch (error) {
+            if (error.name === "AbortError") return;
             console.error(`Error fetching movies: ${error}`);
             setErrorMessage("Error fetching movies. Please try again later.");
         } finally {
-            setIsLoading(false);
+            if (!signal?.aborted) {
+                setIsLoading(false);
+            }
         }
-    };
-    const loadTreningMovies = async () => {
-        try {
-            const movies = await getTrendingMovies();
-            setTrendingMovies(movies);
-        } catch (error) {
-            console.log(`error fetching trending movies :${error}`);
-        }
-    };
-
-    // in the first load
-    useEffect(() => {
-        fetchMovies();
-        loadTreningMovies();
     }, []);
 
     useEffect(() => {
-        const delaySearch = setTimeout(() => {
-            fetchMovies(searchTerm);
-        }, 600);
-        return () => clearTimeout(delaySearch);
-    }, [searchTerm]);
+        let cancelled = false;
+
+        const loadTrending = async () => {
+            setIsTrendingLoading(true);
+            if (!isAppwriteConfigured) {
+                if (!cancelled) {
+                    setTrendingMovies(FALLBACK_TRENDING);
+                    setIsTrendingLoading(false);
+                }
+                return;
+            }
+
+            const movies = await getTrendingMovies();
+            if (!cancelled) {
+                setTrendingMovies(
+                    movies.length > 0 ? movies : FALLBACK_TRENDING
+                );
+                setIsTrendingLoading(false);
+            }
+        };
+
+        loadTrending();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const delay = searchTerm ? 320 : 0;
+
+        const timer = setTimeout(() => {
+            fetchMovies(searchTerm, controller.signal);
+        }, delay);
+
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [searchTerm, fetchMovies]);
+
+    const filterCounts = useMemo(() => {
+        const topRatedCount = movieList.filter(
+            (m) => Number(m.vote_average) >= 8
+        ).length;
+        const recentCount = movieList.filter((m) => {
+            const year = Number(m.release_date?.split("-")[0]);
+            return year >= 2020;
+        }).length;
+
+        return {
+            all: movieList.length,
+            "top-rated": topRatedCount,
+            recent: recentCount,
+            watchlist: watchlist.length
+        };
+    }, [movieList, watchlist]);
+
+    const visibleMovies = useMemo(() => {
+        if (activeFilter === "watchlist") {
+            const q = searchTerm.trim().toLowerCase();
+            if (!q) return watchlist;
+            return watchlist.filter((movie) =>
+                movie.title.toLowerCase().includes(q)
+            );
+        }
+        if (activeFilter === "top-rated") {
+            return movieList.filter((m) => Number(m.vote_average) >= 8);
+        }
+        if (activeFilter === "recent") {
+            return movieList.filter((m) => {
+                const year = Number(m.release_date?.split("-")[0]);
+                return year >= 2020;
+            });
+        }
+        return movieList;
+    }, [activeFilter, movieList, searchTerm, watchlist]);
+
+    const sectionTitle =
+        activeFilter === "watchlist"
+            ? "Watchlist"
+            : activeFilter === "top-rated"
+              ? "Top Rated"
+              : activeFilter === "recent"
+                ? "Recent Releases"
+                : searchTerm.trim()
+                  ? `Results for "${searchTerm.trim()}"`
+                  : "Popular";
+
+    const resolveTrendingMovie = (item) => {
+        if (item.movie) return item.movie;
+        const fromList = movieList.find((m) => m.id === item.movie_id);
+        if (fromList) return fromList;
+        return {
+            id: item.movie_id || item.$id,
+            title: item.title || item.searchTerm || "Trending Movie",
+            poster_path: item.poster_url,
+            original_language: "en",
+            release_date: "",
+            vote_average: null,
+            overview: ""
+        };
+    };
 
     return (
         <main>
-            <div className="pattern">
-                <div className="wrapper">
-                    <header>
-                        <img src="/hero.png" alt="Hero Banner" />
+            <div className="pattern" aria-hidden="true" />
+            <div className="wrapper">
+                <header>
+                    <div className="hero-lead">
+                        <img
+                            src="/hero.png"
+                            width={943}
+                            height={564}
+                            alt="Movies Hub Featured Posters"
+                        />
                         <h1>
                             Find <span className="text-gradient">Movies</span>{" "}
-                            you'll Enjoy Without the Hassle
+                            You&apos;ll Enjoy Without the Hassle
                         </h1>
+                    </div>
+                    <div className="hero-support">
                         <Search
                             searchTerm={searchTerm}
                             setSearchTerm={setSearchTerm}
+                            isModalOpen={isModalOpen}
                         />
-                    </header>
-                    {trendingMovies.length > 0 && (
+                        <div
+                            className="filter-bar"
+                            role="tablist"
+                            aria-label="Filter movies"
+                        >
+                            {FILTERS.map((filter) => {
+                                const isActive = activeFilter === filter.id;
+                                return (
+                                    <button
+                                        key={filter.id}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={isActive}
+                                        data-active={
+                                            isActive ? "true" : "false"
+                                        }
+                                        className="chip"
+                                        onClick={() =>
+                                            setActiveFilter(filter.id)
+                                        }
+                                    >
+                                        <span>{filter.label}</span>
+                                        <span className="chip-count">
+                                            {filterCounts[filter.id]}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </header>
+
+                {isTrendingLoading ? (
+                    <TrendingSkeleton />
+                ) : (
+                    trendingMovies.length > 0 && (
                         <section className="trending">
                             <h2>Trending</h2>
                             <ul>
                                 {trendingMovies.map((movie, index) => (
                                     <li key={movie.$id}>
-                                        <p>{index + 1}</p>
-                                        <img
-                                            src={movie.poster_url}
-                                            width={127}
-                                            height={163}
-                                            alt={movie.title}
-                                        />
+                                        <p aria-hidden="true">{index + 1}</p>
+                                        <button
+                                            type="button"
+                                            className="trending-trigger"
+                                            aria-label={`View details for ${movie.title || movie.searchTerm || "trending movie"}`}
+                                            onClick={() =>
+                                                handleSelectMovie(
+                                                    resolveTrendingMovie(movie)
+                                                )
+                                            }
+                                        >
+                                            <img
+                                                src={
+                                                    movie.poster_url ||
+                                                    "/no-movie.png"
+                                                }
+                                                width={127}
+                                                height={163}
+                                                alt={
+                                                    movie.title ||
+                                                    movie.searchTerm ||
+                                                    "Trending movie"
+                                                }
+                                                onError={(event) => {
+                                                    if (
+                                                        event.currentTarget
+                                                            .dataset
+                                                            .fallbackApplied ===
+                                                        "true"
+                                                    ) {
+                                                        return;
+                                                    }
+                                                    event.currentTarget.dataset.fallbackApplied =
+                                                        "true";
+                                                    event.currentTarget.src =
+                                                        "/no-movie.png";
+                                                }}
+                                            />
+                                        </button>
                                     </li>
                                 ))}
                             </ul>
                         </section>
-                    )}
-                    <section className="all-movies">
-                        <h2 className="mt-10 mb-10 capitalize">popular</h2>
-                        {isLoading ? (
-                            <Spinner />
-                        ) : errorMessage ? (
-                            <p className="text-red-500">{errorMessage}</p>
-                        ) : movieList.length === 0 ? (
-                            <p className="text-gray-500">
-                                No movies found. Try a different search.
+                    )
+                )}
+
+                <section className="all-movies">
+                    <div className="flex items-baseline justify-between gap-4">
+                        <h2>{sectionTitle}</h2>
+                        {!isLoading && (
+                            <p className="text-sm text-light-200 tabular-nums">
+                                {visibleMovies.length}{" "}
+                                {visibleMovies.length === 1
+                                    ? "movie"
+                                    : "movies"}
                             </p>
-                        ) : (
-                            <ul>
-                                {movieList.map((movie) => (
-                                    <MovieCard key={movie.id} movie={movie} />
-                                ))}
-                            </ul>
                         )}
-                    </section>
-                </div>
+                    </div>
+
+                    {isLoading && activeFilter !== "watchlist" ? (
+                        <MovieSkeleton />
+                    ) : errorMessage && activeFilter !== "watchlist" ? (
+                        <p role="alert" className="text-red-400">
+                            {errorMessage}
+                        </p>
+                    ) : visibleMovies.length === 0 ? (
+                        <p className="text-light-200/80">
+                            {activeFilter === "watchlist"
+                                ? "Your watchlist is empty. Save any movie to keep track of it here."
+                                : "No movies found. Try a different search or filter."}
+                        </p>
+                    ) : (
+                        <ul>
+                            {visibleMovies.map((movie, index) => (
+                                <MovieCard
+                                    key={movie.id}
+                                    movie={movie}
+                                    index={index}
+                                    animateEntrance={animateInitialGrid}
+                                    isSaved={watchlistIds.has(movie.id)}
+                                    onSelect={handleSelectMovie}
+                                    onToggleWatchlist={handleToggleWatchlist}
+                                />
+                            ))}
+                        </ul>
+                    )}
+                </section>
             </div>
+
+            <MovieDetailModal
+                movie={selectedMovie}
+                isOpen={isModalOpen}
+                isSaved={
+                    selectedMovie ? watchlistIds.has(selectedMovie.id) : false
+                }
+                onClose={handleCloseModal}
+                onToggleWatchlist={handleToggleWatchlist}
+            />
         </main>
     );
 };
