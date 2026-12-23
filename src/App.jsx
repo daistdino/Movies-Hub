@@ -3,13 +3,9 @@ import Search from "./components/Search";
 import MovieCard from "./components/MovieCard";
 import MovieSkeleton, { TrendingSkeleton } from "./components/MovieSkeleton";
 import MovieDetailModal from "./components/MovieDetailModal";
-import {
-    getTrendingMovies,
-    isAppwriteConfigured,
-    updateSearchCount
-} from "./appwrite";
+import TrendingList from "./components/TrendingList";
+import { getTrendingMovies, updateSearchCount } from "./appwrite";
 import { FALLBACK_MOVIES, FALLBACK_TRENDING } from "./data/fallbackMovies";
-import { handleImageError, toProxiedImageUrl } from "./utils/media";
 
 const API_BASE_URL = "https://api.themoviedb.org/3";
 const API_KEY = import.meta.env.VITE_TMDB_API_KEY;
@@ -140,6 +136,46 @@ const App = () => {
         return Array.isArray(data?.results) ? data.results : [];
     }, []);
 
+    const isMountedRef = useRef(true);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
+
+    const refreshTrending = useCallback(async ({ silent = false } = {}) => {
+        if (!silent) {
+            setIsTrendingLoading(true);
+        }
+        const movies = await getTrendingMovies();
+        if (!isMountedRef.current) return;
+        setTrendingMovies(movies.length > 0 ? movies : FALLBACK_TRENDING);
+        if (!silent) {
+            setIsTrendingLoading(false);
+        }
+    }, []);
+
+    const recordSearch = useCallback(
+        (queryText, results, signal) => {
+            if (signal?.aborted || queryText.length < 2 || !results.length) {
+                return;
+            }
+            const pick =
+                results.find((item) => item.media_type !== "person") ||
+                results[0];
+            if (!pick) return;
+
+            updateSearchCount(queryText, pick).then((ok) => {
+                if (ok) {
+                    refreshTrending({ silent: true });
+                }
+            });
+        },
+        [refreshTrending]
+    );
+
     const fetchMovies = useCallback(
         async (query = "", signal) => {
             const trimmed = query.trim();
@@ -170,6 +206,7 @@ const App = () => {
                     );
                     if (!signal?.aborted) {
                         finishLoad(liveResults);
+                        recordSearch(trimmed, liveResults, signal);
                     }
                 } catch (error) {
                     if (error.name === "AbortError") return;
@@ -211,7 +248,10 @@ const App = () => {
                             trimmed,
                             signal
                         );
-                        finishLoad(liveResults);
+                        if (!signal?.aborted) {
+                            finishLoad(liveResults);
+                            recordSearch(trimmed, liveResults, signal);
+                        }
                     }
                     return;
                 }
@@ -232,10 +272,7 @@ const App = () => {
 
                 const normalized = data.results.map(normalizeTmdbItem);
                 finishLoad(normalized);
-
-                if (trimmed && normalized.length > 0) {
-                    await updateSearchCount(trimmed, normalized[0]);
-                }
+                recordSearch(trimmed, normalized, signal);
             } catch (error) {
                 if (error.name === "AbortError") return;
                 console.error(`Error fetching movies: ${error}`);
@@ -248,36 +285,26 @@ const App = () => {
                 }
             }
         },
-        [fetchLiveFallbackSearch]
+        [fetchLiveFallbackSearch, recordSearch]
     );
 
     useEffect(() => {
-        let cancelled = false;
+        refreshTrending();
 
-        const loadTrending = async () => {
-            setIsTrendingLoading(true);
-            if (!isAppwriteConfigured) {
-                if (!cancelled) {
-                    setTrendingMovies(FALLBACK_TRENDING);
-                    setIsTrendingLoading(false);
-                }
-                return;
-            }
-
-            const movies = await getTrendingMovies();
-            if (!cancelled) {
-                setTrendingMovies(
-                    movies.length > 0 ? movies : FALLBACK_TRENDING
-                );
-                setIsTrendingLoading(false);
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                refreshTrending({ silent: true });
             }
         };
 
-        loadTrending();
+        document.addEventListener("visibilitychange", handleVisibilityChange);
         return () => {
-            cancelled = true;
+            document.removeEventListener(
+                "visibilitychange",
+                handleVisibilityChange
+            );
         };
-    }, []);
+    }, [refreshTrending]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -341,21 +368,31 @@ const App = () => {
                   ? `Results for "${searchTerm.trim()}"`
                   : "Popular";
 
-    const resolveTrendingMovie = (item) => {
-        if (item.movie) return item.movie;
-        const fromList = movieList.find((m) => m.id === item.movie_id);
-        if (fromList) return fromList;
-        return {
-            id: item.movie_id || item.$id,
-            title: item.title || item.searchTerm || "Trending Movie",
-            poster_url: item.poster_url || "",
-            poster_path: "",
-            original_language: "",
-            release_date: "",
-            vote_average: null,
-            overview: ""
-        };
-    };
+    const resolveTrendingMovie = useCallback(
+        (item) => {
+            if (item.movie) return item.movie;
+            const fromList = movieList.find((m) => m.id === item.movie_id);
+            if (fromList) return fromList;
+            return {
+                id: item.movie_id || item.$id,
+                title: item.title || item.searchTerm || "Trending Movie",
+                poster_url: item.poster_url || "",
+                poster_path: "",
+                original_language: "",
+                release_date: "",
+                vote_average: null,
+                overview: ""
+            };
+        },
+        [movieList]
+    );
+
+    const handleSelectTrending = useCallback(
+        (item) => {
+            handleSelectMovie(resolveTrendingMovie(item));
+        },
+        [handleSelectMovie, resolveTrendingMovie]
+    );
 
     return (
         <main>
@@ -415,57 +452,10 @@ const App = () => {
                 {isTrendingLoading ? (
                     <TrendingSkeleton />
                 ) : (
-                    trendingMovies.length > 0 && (
-                        <section className="trending">
-                            <h2>Trending</h2>
-                            <ul>
-                                {trendingMovies.map((movie, index) => {
-                                    const rawTrendingPoster =
-                                        movie.poster_url || "";
-                                    return (
-                                        <li key={movie.$id}>
-                                            <p aria-hidden="true">
-                                                {index + 1}
-                                            </p>
-                                            <button
-                                                type="button"
-                                                className="trending-trigger"
-                                                aria-label={`View details for ${movie.title || movie.searchTerm || "trending movie"}`}
-                                                onClick={() =>
-                                                    handleSelectMovie(
-                                                        resolveTrendingMovie(
-                                                            movie
-                                                        )
-                                                    )
-                                                }
-                                            >
-                                                <img
-                                                    src={toProxiedImageUrl(
-                                                        rawTrendingPoster,
-                                                        "card"
-                                                    )}
-                                                    width={127}
-                                                    height={163}
-                                                    alt={
-                                                        movie.title ||
-                                                        movie.searchTerm ||
-                                                        "Trending movie"
-                                                    }
-                                                    onError={(event) =>
-                                                        handleImageError(
-                                                            event,
-                                                            rawTrendingPoster,
-                                                            "card"
-                                                        )
-                                                    }
-                                                />
-                                            </button>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </section>
-                    )
+                    <TrendingList
+                        movies={trendingMovies}
+                        onSelect={handleSelectTrending}
+                    />
                 )}
 
                 <section className="all-movies">

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { getMovieImageSource, handleImageError } from "../utils/media";
 
 const STAGGER_DELAYS_MS = [0, 45, 82, 112, 136, 155];
@@ -150,4 +151,4 @@ const MovieCard = ({
     );
 };
 
-export default MovieCard;
+export default memo(MovieCard);

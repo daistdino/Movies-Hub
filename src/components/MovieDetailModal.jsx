@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, startTransition, useEffect, useRef, useState } from "react";
 import { getMovieImageSource, handleImageError } from "../utils/media";
 
 const extractKnownTitle = (subtitle = "") => {
@@ -87,18 +87,24 @@ const MovieDetailModal = ({
         fetch(`/api/details?${params.toString()}`, { signal: controller.signal })
             .then((res) => (res.ok ? res.json() : { overview: "", thumbnail: "" }))
             .then((data) => {
-                setDetails({
-                    overview: data?.overview || "",
-                    thumbnail: data?.thumbnail || ""
+                startTransition(() => {
+                    setDetails({
+                        overview: data?.overview || "",
+                        thumbnail: data?.thumbnail || ""
+                    });
                 });
             })
             .catch((error) => {
                 if (error.name === "AbortError") return;
-                setDetails({ overview: "", thumbnail: "" });
+                startTransition(() => {
+                    setDetails({ overview: "", thumbnail: "" });
+                });
             })
             .finally(() => {
                 if (!controller.signal.aborted) {
-                    setIsDetailsLoading(false);
+                    startTransition(() => {
+                        setIsDetailsLoading(false);
+                    });
                 }
             });
 
@@ -190,6 +196,7 @@ const MovieDetailModal = ({
                                     src={posterSrc}
                                     width={500}
                                     height={750}
+                                    decoding="async"
                                     alt={movie.title}
                                     className="w-full h-full object-contain sm:object-cover"
                                     onError={(event) =>
@@ -388,6 +395,7 @@ const MovieDetailModal = ({
                         <img
                             key={fullPosterSrc}
                             src={fullPosterSrc}
+                            decoding="async"
                             alt={movie.title}
                             className="lightbox-image"
                             onError={(event) =>
@@ -405,4 +413,4 @@ const MovieDetailModal = ({
     );
 };
 
-export default MovieDetailModal;
+export default memo(MovieDetailModal);
