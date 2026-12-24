@@ -64,17 +64,26 @@ export const fetchMovies = async ({ query = "", genre = "all", sort = "popular",
         sort === "rating" ? "vote_average.desc&vote_count.gte=200" : "popularity.desc";
     const genreParam = genreEntry?.tmdbId ? `&with_genres=${genreEntry.tmdbId}` : "";
 
-    const endpoint = query
+    const trimmedKey = API_KEY.trim();
+    const isV3Key = /^[a-f0-9]{32}$/i.test(trimmedKey);
+    const baseEndpoint = query
         ? `${API_BASE_URL}/search/movie?query=${encodeURIComponent(query)}`
         : `${API_BASE_URL}/discover/movie?sort_by=${sortParam}${genreParam}`;
+    const endpoint = isV3Key
+        ? `${baseEndpoint}&api_key=${encodeURIComponent(trimmedKey)}`
+        : baseEndpoint;
+
+    const headers = { accept: "application/json" };
+    if (!isV3Key) {
+        headers.authorization = trimmedKey.startsWith("Bearer ")
+            ? trimmedKey
+            : `Bearer ${trimmedKey}`;
+    }
 
     const response = await fetch(endpoint, {
         method: "GET",
         signal,
-        headers: {
-            accept: "application/json",
-            authorization: `Bearer ${API_KEY}`
-        }
+        headers
     });
 
     if (!response.ok) {
