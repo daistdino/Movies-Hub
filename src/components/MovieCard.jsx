@@ -1,40 +1,68 @@
-const MovieCard = ({
-    movie: { title, vote_average, poster_path, release_date, original_language }
-}) => {
+import Poster from "./Poster";
+import { ratingOf, yearOf } from "../tmdb";
+
+const MovieCard = ({ movie, index = 0, isSaved = false, onToggleSave, onSelect }) => {
+    const { title, vote_average, release_date, original_language, genre } = movie;
+
     return (
-        <div className="movie-card">
-            <img
-                src={
-                    poster_path
-                        ? `https://image.tmdb.org/t/p/w500/${poster_path}`
-                        : "/no-movie.png"
-                }
-                alt={title}
-            />
-            <div className="mt-4">
-                <h3>{title}</h3>
-
-                <div className="content">
-                    <div className="rating">
-                        <img
-                            src="/star.svg"
-                            width={16}
-                            height={16}
-                            alt="Star icon"
-                        />
-                        <p>{vote_average ? vote_average.toFixed(1) : "N/A"}</p>
-                    </div>
-                    <span>•</span>
-
-                    <p className="lang">{original_language}</p>
-                    <span>•</span>
-                    <p className="year">
-                        {release_date ? release_date.split("-")[0] : "N/A"}
+        <li className="movie-card" style={{ "--i": Math.min(index, 11) }}>
+            <div className="movie-card-shell">
+                <button
+                    type="button"
+                    className="movie-card-open"
+                    onClick={() => onSelect(movie)}
+                >
+                    <figure>
+                        <Poster movie={movie} />
+                        <span className="rating-chip">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.5 2.9 1.1-6.1-4.4-4.3 6.1-.9z" />
+                            </svg>
+                            {ratingOf(vote_average)}
+                        </span>
+                    </figure>
+                    <h3>{title}</h3>
+                    <p className="meta">
+                        <span>{yearOf(release_date)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="lang">{original_language}</span>
+                        {genre && (
+                            <>
+                                <span aria-hidden="true">·</span>
+                                <span>{genre}</span>
+                            </>
+                        )}
                     </p>
-                </div>
+                </button>
+
+                {onToggleSave && (
+                    <button
+                        type="button"
+                        className={`save-chip ${isSaved ? "is-saved" : ""}`}
+                        aria-pressed={isSaved}
+                        aria-label={
+                            isSaved
+                                ? `Remove ${title} from tonight's shortlist`
+                                : `Save ${title} to tonight's shortlist`
+                        }
+                        onClick={() => onToggleSave(movie)}
+                    >
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z" />
+                        </svg>
+                    </button>
+                )}
             </div>
-        </div>
+        </li>
     );
 };
+
+export const MovieCardSkeleton = () => (
+    <li className="movie-card is-skeleton" aria-hidden="true">
+        <div className="skeleton-poster" />
+        <div className="skeleton-line" />
+        <div className="skeleton-line short" />
+    </li>
+);
 
 export default MovieCard;

@@ -1,12 +1,19 @@
-# React + Vite
+# Movies Hub
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Find the film for tonight — a cinematic film discovery app with a draggable curved poster reel, instant title search (`/`), genre and rating filters, a browser-saved shortlist, and a detail sheet with synopsis and stats.
 
-Currently, two official plugins are available:
+## Quick start
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+```bash
+npm install
+npm run dev
+```
 
-## Expanding the ESLint configuration
+Out of the box, Movies Hub boots with a 12-film illustrated showcase archive so everything works without API keys.
 
-If you are developing a production application, we recommend using TypeScript and enable type-aware lint rules. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Live TMDB & Appwrite (optional)
+
+Copy `.env.example` to `.env` and add your keys:
+
+- `VITE_TMDB_API_KEY` — TMDB v4 Read Access Token (`Bearer`) for live popular films, title search, and genre filtering.
+- `VITE_APPWRITE_PROJECT_ID`, `VITE_APPWRITE_DATABASE_ID`, `VITE_APPWRITE_COLLECTION_ID` — optional Appwrite collection for shared trending search counts.

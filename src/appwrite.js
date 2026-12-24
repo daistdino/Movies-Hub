@@ -10,7 +10,11 @@ const client = new Client()
 
 const database = new Databases(client);
 
+// Trending is optional: without Appwrite config the app still works.
+const isConfigured = Boolean(PROJECT_ID && DATABASE_ID && COLLECTION_ID);
+
 export const updateSearchCount = async (searchTerm, movie) => {
+    if (!isConfigured || !movie) return;
     // 1. Use Appwrite SDK to check if the search term exists in the database
     try {
         const result = await database.listDocuments(
@@ -46,6 +50,7 @@ export const updateSearchCount = async (searchTerm, movie) => {
 };
 
 export const getTrendingMovies = async () => {
+    if (!isConfigured) return [];
     try {
         const result = await database.listDocuments(
             DATABASE_ID,
@@ -56,5 +61,6 @@ export const getTrendingMovies = async () => {
         return result.documents;
     } catch (error) {
         console.error(error);
+        return [];
     }
 };

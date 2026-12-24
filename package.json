@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/inter-tight": "^5.3.1",
+    "@fontsource/instrument-serif": "^5.3.1",
     "@tailwindcss/vite": "^4.0.14",
     "appwrite": "^17.0.1",
     "react": "^19.0.0",
